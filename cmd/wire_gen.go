@@ -262,7 +262,7 @@ func initApplication(debug bool, serverConf *conf.Server, dbConf *data.Database,
 	uploaderService := uploader.NewUploaderService(serviceConf, siteInfoCommonService, fileRecordService)
 	uploadController := controller.NewUploadController(uploaderService)
 	activityActivityRepo := activity.NewActivityRepo(dataData, configService)
-	activityCommon := activity_common2.NewActivityCommon(activityRepo, service)
+	activityCommon := activity_common2.NewActivityCommon(activityRepo, service, configService, userRankRepo, dataData)
 	commentCommonService := comment_common.NewCommentCommonService(commentCommonRepo)
 	activityService := activity2.NewActivityService(activityActivityRepo, userCommon, activityCommon, tagCommonService, objService, commentCommonService, revisionService, metaCommonService, configService)
 	activityController := controller.NewActivityController(activityService)

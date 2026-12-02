@@ -144,6 +144,15 @@ func (ar *ActivityRepo) AddActivity(ctx context.Context, activity *entity.Activi
 	return
 }
 
+// AddActivityWithSession add activity within an existing session (transaction)
+func (ar *ActivityRepo) AddActivityWithSession(ctx context.Context, session *xorm.Session, activity *entity.Activity) (err error) {
+	_, err = session.Insert(activity)
+	if err != nil {
+		err = errors.InternalServer(reason.DatabaseError).WithError(err).WithStack()
+	}
+	return
+}
+
 // GetUsersWhoHasGainedTheMostReputation get users who has gained the most reputation over a period of time
 func (ar *ActivityRepo) GetUsersWhoHasGainedTheMostReputation(
 	ctx context.Context, startTime, endTime time.Time, limit int) (rankStat []*entity.ActivityUserRankStat, err error) {
