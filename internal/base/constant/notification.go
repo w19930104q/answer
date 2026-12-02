@@ -56,6 +56,12 @@ const (
 	NotificationYourCommentWasDeleted = "notification.action.your_comment_was_deleted"
 	// NotificationInvitedYouToAnswer invited you to answer
 	NotificationInvitedYouToAnswer = "notification.action.invited_you_to_answer"
+	// NotificationYourAnswerWasMarkedPending your answer was marked pending
+	NotificationYourAnswerWasMarkedPending = "notification.action.your_answer_was_marked_pending"
+	// NotificationYourAnswerWasApproved your answer was approved
+	NotificationYourAnswerWasApproved = "notification.action.your_answer_was_approved"
+	// NotificationYourEditWasRejected your edit was rejected
+	NotificationYourEditWasRejected = "notification.action.your_edit_was_rejected"
 	// NotificationEarnedBadge earned badge
 	NotificationEarnedBadge = "notification.action.earned_badge"
 )
@@ -99,5 +105,8 @@ var (
 		NotificationYourAnswerWasDeleted:   1,
 		NotificationYourCommentWasDeleted:  1,
 		NotificationInvitedYouToAnswer:     3,
+		NotificationYourAnswerWasMarkedPending: 1,
+		NotificationYourAnswerWasApproved:      1,
+		NotificationYourEditWasRejected:       1,
 	}
 )

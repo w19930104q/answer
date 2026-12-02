@@ -255,7 +255,7 @@ func (cs *ReviewService) UpdateReview(ctx context.Context, req *schema.UpdateRev
 		return nil
 	}
 
-	if err = cs.updateObjectStatus(ctx, review, req.IsApprove()); err != nil {
+	if err = cs.updateObjectStatus(ctx, review, req.IsApprove(), req.UserID); err != nil {
 		return err
 	}
 
@@ -268,7 +268,7 @@ func (cs *ReviewService) UpdateReview(ctx context.Context, req *schema.UpdateRev
 }
 
 // update object status
-func (cs *ReviewService) updateObjectStatus(ctx context.Context, review *entity.Review, isApprove bool) (err error) {
+func (cs *ReviewService) updateObjectStatus(ctx context.Context, review *entity.Review, isApprove bool, reviewerUserID string) (err error) {
 	objectType := constant.ObjectTypeNumberMapping[review.ObjectType]
 	switch objectType {
 	case constant.QuestionObjectType:
@@ -331,11 +331,29 @@ func (cs *ReviewService) updateObjectStatus(ctx context.Context, review *entity.
 			return errors.BadRequest(reason.ObjectNotFound)
 		}
 		if isApprove {
+			// Update question links in parsed_text now that answer is visible
+			answerInfo.ParsedText, err = cs.questionCommon.UpdateQuestionLink(ctx, answerInfo.QuestionID, answerInfo.ID, answerInfo.ParsedText, answerInfo.OriginalText)
+			if err != nil {
+				return err
+			}
+			if err = cs.answerRepo.UpdateAnswer(ctx, answerInfo, []string{"parsed_text"}); err != nil {
+				return err
+			}
 			cs.notificationAnswerTheQuestion(ctx, questionInfo.UserID, questionInfo.ID, answerInfo.ID,
 				answerInfo.UserID, questionInfo.Title, answerInfo.OriginalText)
 			cs.vectorSyncService.Send(ctx, &vector_sync.Task{Action: vector_sync.ActionUpsert, ObjectType: vector_sync.ObjectTypeAnswer, ObjectID: answerInfo.ID})
 		} else {
 			cs.vectorSyncService.Send(ctx, &vector_sync.Task{Action: vector_sync.ActionDelete, ObjectType: vector_sync.ObjectTypeAnswer, ObjectID: answerInfo.ID})
+			// Notify answer author that their answer was rejected
+			msg := &schema.NotificationMsg{
+				ObjectID:           answerInfo.ID,
+				Type:               schema.NotificationTypeInbox,
+				ReceiverUserID:     answerInfo.UserID,
+				TriggerUserID:      reviewerUserID,
+				ObjectType:         constant.AnswerObjectType,
+				NotificationAction: constant.NotificationYourAnswerWasDeleted,
+			}
+			cs.notificationQueueService.Send(ctx, msg)
 		}
 		cs.vectorSyncService.Send(ctx, &vector_sync.Task{Action: vector_sync.ActionUpsert, ObjectType: vector_sync.ObjectTypeQuestion, ObjectID: answerInfo.QuestionID})
 		if err := cs.questionCommon.UpdateAnswerCount(ctx, answerInfo.QuestionID); err != nil {

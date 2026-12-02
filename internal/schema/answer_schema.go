@@ -172,6 +172,6 @@ func (req *AcceptAnswerReq) Check() (errFields []*validator.FormErrorField, err 
 
 type AdminUpdateAnswerStatusReq struct {
 	AnswerID string `validate:"required" json:"answer_id"`
-	Status   string `validate:"required,oneof=available deleted" json:"status"`
+	Status   string `validate:"required,oneof=available deleted pending" json:"status"`
 	UserID   string `json:"-"`
 }

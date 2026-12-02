@@ -123,6 +123,18 @@ func (rs *RevisionService) RevisionAudit(ctx context.Context, req *schema.Revisi
 			return err
 		}
 		err = rs.revisionRepo.UpdateStatus(ctx, req.ID, entity.RevisionReviewRejectStatus, req.UserID)
+		if err != nil {
+			return err
+		}
+		msg := &schema.NotificationMsg{
+			TriggerUserID:  req.UserID,
+			ReceiverUserID: revisioninfo.UserID,
+			Type:           schema.NotificationTypeInbox,
+			ObjectID:       revisioninfo.ObjectID,
+			ObjectType:     objectType,
+			NotificationAction: constant.NotificationYourEditWasRejected,
+		}
+		rs.notificationQueueService.Send(ctx, msg)
 		return
 	}
 	if req.Operation == schema.RevisionAuditApprove {

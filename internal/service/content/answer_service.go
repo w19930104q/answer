@@ -664,21 +664,95 @@ func (as *AnswerService) AdminSetAnswerStatus(ctx context.Context, req *schema.A
 		as.notificationQueueService.Send(ctx, msg)
 	}
 
+	// set to pending
+	if setStatus == entity.AnswerStatusPending && answerInfo.Status != entity.AnswerStatusPending {
+		if err := as.answerRepo.UpdateAnswerStatus(ctx, req.AnswerID, entity.AnswerStatusPending); err != nil {
+			return err
+		}
+		err = as.questionCommon.UpdateAnswerCount(ctx, answerInfo.QuestionID)
+		if err != nil {
+			log.Error("UpdateAnswerCount error", err.Error())
+		}
+		userAnswerCount, cntErr := as.answerRepo.GetCountByUserID(ctx, answerInfo.UserID)
+		if cntErr != nil {
+			log.Error("GetCountByUserID error", cntErr.Error())
+		} else {
+			cntErr = as.userCommon.UpdateAnswerCount(ctx, answerInfo.UserID, int(userAnswerCount))
+			if cntErr != nil {
+				log.Error("user UpdateAnswerCount error", cntErr.Error())
+			}
+		}
+
+		msg := &schema.NotificationMsg{
+			ObjectID:           answerInfo.ID,
+			Type:               schema.NotificationTypeInbox,
+			ReceiverUserID:     answerInfo.UserID,
+			TriggerUserID:      req.UserID,
+			ObjectType:         constant.AnswerObjectType,
+			NotificationAction: constant.NotificationYourAnswerWasMarkedPending,
+		}
+		as.notificationQueueService.Send(ctx, msg)
+	}
+
 	// recover
-	if setStatus == entity.QuestionStatusAvailable && answerInfo.Status == entity.QuestionStatusDeleted {
+	if setStatus == entity.AnswerStatusAvailable && answerInfo.Status == entity.AnswerStatusDeleted {
 		if err := as.RecoverAnswer(ctx, &schema.RecoverAnswerReq{
 			AnswerID: req.AnswerID,
 			UserID:   req.UserID,
 		}); err != nil {
 			return err
 		}
+	} else if setStatus == entity.AnswerStatusAvailable && answerInfo.Status == entity.AnswerStatusPending {
+		if err := as.answerRepo.UpdateAnswerStatus(ctx, req.AnswerID, entity.AnswerStatusAvailable); err != nil {
+			return err
+		}
+		latestAnswer, exist, getErr := as.answerRepo.GetByID(ctx, req.AnswerID)
+		if getErr != nil {
+			return getErr
+		}
+		if exist {
+			latestAnswer.ParsedText, err = as.questionCommon.UpdateQuestionLink(ctx, latestAnswer.QuestionID, latestAnswer.ID, latestAnswer.ParsedText, latestAnswer.OriginalText)
+			if err != nil {
+				return err
+			}
+			if err = as.answerRepo.UpdateAnswer(ctx, latestAnswer, []string{"parsed_text"}); err != nil {
+				return err
+			}
+		}
+		err = as.questionCommon.UpdateAnswerCount(ctx, answerInfo.QuestionID)
+		if err != nil {
+			log.Error("UpdateAnswerCount error", err.Error())
+		}
+		userAnswerCount, cntErr := as.answerRepo.GetCountByUserID(ctx, answerInfo.UserID)
+		if cntErr != nil {
+			log.Error("GetCountByUserID error", cntErr.Error())
+		} else {
+			cntErr = as.userCommon.UpdateAnswerCount(ctx, answerInfo.UserID, int(userAnswerCount))
+			if cntErr != nil {
+				log.Error("user UpdateAnswerCount error", cntErr.Error())
+			}
+		}
+
+		msg := &schema.NotificationMsg{
+			ObjectID:           answerInfo.ID,
+			Type:               schema.NotificationTypeInbox,
+			ReceiverUserID:     answerInfo.UserID,
+			TriggerUserID:      req.UserID,
+			ObjectType:         constant.AnswerObjectType,
+			NotificationAction: constant.NotificationYourAnswerWasApproved,
+		}
+		as.notificationQueueService.Send(ctx, msg)
 	}
+
 	switch setStatus {
 	case entity.AnswerStatusDeleted:
 		as.vectorSyncService.Send(ctx, &vector_sync.Task{Action: vector_sync.ActionDelete, ObjectType: vector_sync.ObjectTypeAnswer, ObjectID: answerInfo.ID})
 		as.vectorSyncService.Send(ctx, &vector_sync.Task{Action: vector_sync.ActionUpsert, ObjectType: vector_sync.ObjectTypeQuestion, ObjectID: answerInfo.QuestionID})
 	case entity.AnswerStatusAvailable:
 		as.vectorSyncService.Send(ctx, &vector_sync.Task{Action: vector_sync.ActionUpsert, ObjectType: vector_sync.ObjectTypeAnswer, ObjectID: answerInfo.ID})
+		as.vectorSyncService.Send(ctx, &vector_sync.Task{Action: vector_sync.ActionUpsert, ObjectType: vector_sync.ObjectTypeQuestion, ObjectID: answerInfo.QuestionID})
+	case entity.AnswerStatusPending:
+		as.vectorSyncService.Send(ctx, &vector_sync.Task{Action: vector_sync.ActionDelete, ObjectType: vector_sync.ObjectTypeAnswer, ObjectID: answerInfo.ID})
 		as.vectorSyncService.Send(ctx, &vector_sync.Task{Action: vector_sync.ActionUpsert, ObjectType: vector_sync.ObjectTypeQuestion, ObjectID: answerInfo.QuestionID})
 	}
 	return nil
