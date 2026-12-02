@@ -179,6 +179,18 @@ func (qr *questionRepo) DeletePermanentlyQuestions(ctx context.Context) (err err
 		return nil
 	}
 
+	// clean up search index
+	var s plugin.Search
+	_ = plugin.CallSearch(func(search plugin.Search) error {
+		s = search
+		return nil
+	})
+	if s != nil {
+		for _, id := range ids {
+			_ = s.DeleteContent(ctx, id)
+		}
+	}
+
 	// delete all revisions permanently
 	_, err = qr.data.DB.Context(ctx).In("object_id", ids).Delete(&entity.Revision{})
 	if err != nil {
@@ -614,11 +626,14 @@ func (qr *questionRepo) UpdateSearch(ctx context.Context, questionID string) (er
 	for _, tag := range tagListList {
 		tags = append(tags, tag.TagID)
 	}
+	if question.Status == entity.QuestionStatusDeleted {
+		return s.DeleteContent(ctx, questionID)
+	}
 	content := &plugin.SearchContent{
 		ObjectID:    questionID,
 		Title:       question.Title,
 		Type:        constant.QuestionObjectType,
-		Content:     question.OriginalText,
+		Content:     question.ParsedText,
 		Answers:     int64(question.AnswerCount),
 		Status:      plugin.SearchContentStatus(question.Status),
 		Tags:        tags,

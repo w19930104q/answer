@@ -517,11 +517,33 @@ func (ar *answerRepo) updateSearch(ctx context.Context, answerID string) (err er
 		tags = append(tags, tag.TagID)
 	}
 
+	if answer.Status == entity.AnswerStatusDeleted {
+		err = s.DeleteContent(ctx, answerID)
+		questionContent := &plugin.SearchContent{
+			ObjectID:    question.ID,
+			Title:       question.Title,
+			Type:        constant.QuestionObjectType,
+			Content:     question.ParsedText,
+			Answers:     int64(question.AnswerCount),
+			Status:      plugin.SearchContentStatus(question.Status),
+			Tags:        tags,
+			QuestionID:  question.ID,
+			UserID:      question.UserID,
+			Views:       int64(question.ViewCount),
+			Created:     question.CreatedAt.Unix(),
+			Active:      question.UpdatedAt.Unix(),
+			Score:       int64(question.VoteCount),
+			HasAccepted: question.AcceptedAnswerID != "" && question.AcceptedAnswerID != "0",
+		}
+		_ = s.UpdateContent(ctx, questionContent)
+		return err
+	}
+
 	content := &plugin.SearchContent{
 		ObjectID:    answerID,
 		Title:       question.Title,
 		Type:        constant.AnswerObjectType,
-		Content:     answer.OriginalText,
+		Content:     answer.ParsedText,
 		Answers:     0,
 		Status:      plugin.SearchContentStatus(answer.Status),
 		Tags:        tags,
@@ -534,6 +556,24 @@ func (ar *answerRepo) updateSearch(ctx context.Context, answerID string) (err er
 		HasAccepted: answer.Accepted == schema.AnswerAcceptedEnable,
 	}
 	err = s.UpdateContent(ctx, content)
+
+	questionContent := &plugin.SearchContent{
+		ObjectID:    question.ID,
+		Title:       question.Title,
+		Type:        constant.QuestionObjectType,
+		Content:     question.ParsedText,
+		Answers:     int64(question.AnswerCount),
+		Status:      plugin.SearchContentStatus(question.Status),
+		Tags:        tags,
+		QuestionID:  question.ID,
+		UserID:      question.UserID,
+		Views:       int64(question.ViewCount),
+		Created:     question.CreatedAt.Unix(),
+		Active:      question.UpdatedAt.Unix(),
+		Score:       int64(question.VoteCount),
+		HasAccepted: question.AcceptedAnswerID != "" && question.AcceptedAnswerID != "0",
+	}
+	_ = s.UpdateContent(ctx, questionContent)
 	return
 }
 
@@ -547,6 +587,18 @@ func (ar *answerRepo) DeletePermanentlyAnswers(ctx context.Context) error {
 	}
 	if len(ids) == 0 {
 		return nil
+	}
+
+	// clean up search index
+	var s plugin.Search
+	_ = plugin.CallSearch(func(search plugin.Search) error {
+		s = search
+		return nil
+	})
+	if s != nil {
+		for _, id := range ids {
+			_ = s.DeleteContent(ctx, id)
+		}
 	}
 
 	// delete all revisions permanently

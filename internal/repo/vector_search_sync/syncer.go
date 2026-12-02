@@ -49,7 +49,7 @@ func (p *PluginSyncer) GetQuestionsPage(ctx context.Context, page, pageSize int)
 	[]*plugin.VectorSearchContent, error) {
 	questions := make([]*entity.Question, 0)
 	startNum := (page - 1) * pageSize
-	err := p.data.DB.Context(ctx).Limit(pageSize, startNum).Find(&questions)
+	err := p.data.DB.Context(ctx).Where("status != ?", entity.QuestionStatusDeleted).Limit(pageSize, startNum).Find(&questions)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +62,7 @@ func (p *PluginSyncer) GetAnswersPage(ctx context.Context, page, pageSize int) (
 	[]*plugin.VectorSearchContent, error) {
 	answers := make([]*entity.Answer, 0)
 	startNum := (page - 1) * pageSize
-	err := p.data.DB.Context(ctx).Limit(pageSize, startNum).Find(&answers)
+	err := p.data.DB.Context(ctx).Where("status != ?", entity.AnswerStatusDeleted).Limit(pageSize, startNum).Find(&answers)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,8 @@ func (p *PluginSyncer) buildQuestionContents(ctx context.Context, questions []*e
 
 		// Get answers for this question
 		answers := make([]*entity.Answer, 0)
-		err := p.data.DB.Context(ctx).Where("question_id = ?", q.ID).Find(&answers)
+		err := p.data.DB.Context(ctx).Where("question_id = ?", q.ID).
+			And("status != ?", entity.AnswerStatusDeleted).Find(&answers)
 		if err != nil {
 			log.Warnf("get answers for question %s failed: %v", q.ID, err)
 		} else {
