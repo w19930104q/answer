@@ -226,24 +226,50 @@ func (ts *TagService) GetFollowingTags(ctx context.Context, userID string) (
 	if err != nil {
 		return nil, err
 	}
+	seenMainTag := make(map[string]bool)
 	for _, t := range tagList {
-		tagInfo := &schema.GetFollowingTagsResp{
-			TagID:       t.ID,
-			SlugName:    t.SlugName,
-			DisplayName: t.DisplayName,
-			Recommend:   t.Recommend,
-			Reserved:    t.Reserved,
-		}
+		tagID := t.ID
+		slugName := t.SlugName
+		displayName := t.DisplayName
+		recommend := t.Recommend
+		reserved := t.Reserved
+		mainTagSlugName := ""
+
 		if t.MainTagID > 0 {
 			mainTag, exist, err := ts.tagCommonService.GetTagByID(ctx, converter.IntToString(t.MainTagID))
 			if err != nil {
 				return nil, err
 			}
 			if exist {
-				tagInfo.MainTagSlugName = mainTag.SlugName
+				// Use the main tag's display attributes so the UI shows
+				// the canonical tag name, but keep the original followed
+				// tag's ID so that unfollow operations target the actual
+				// follow record (which is resolved to the main tag in the
+				// Follow service).
+				slugName = mainTag.SlugName
+				displayName = mainTag.DisplayName
+				recommend = mainTag.Recommend
+				reserved = mainTag.Reserved
+				mainTagSlugName = mainTag.SlugName
 			}
 		}
-		resp = append(resp, tagInfo)
+
+		// Deduplicate: if the user follows both a main tag and one of its
+		// synonyms, show only one entry keyed by the main tag's slug name.
+		dedupKey := slugName
+		if seenMainTag[dedupKey] {
+			continue
+		}
+		seenMainTag[dedupKey] = true
+
+		resp = append(resp, &schema.GetFollowingTagsResp{
+			TagID:           tagID,
+			SlugName:        slugName,
+			DisplayName:     displayName,
+			MainTagSlugName: mainTagSlugName,
+			Recommend:       recommend,
+			Reserved:        reserved,
+		})
 	}
 	return resp, nil
 }
@@ -475,18 +501,36 @@ func (ts *TagService) MergeTag(ctx context.Context, req *schema.MergeTagReq) (er
 		}
 	}
 
-	// 4. update tag followers
+	// 4. update tag followers for source tag
 	err = ts.followCommon.MigrateFollowers(ctx, sourceTag.ID, targetTagInfo.ID, "follow")
 	if err != nil {
 		return err
 	}
 
-	// 5. update question tags
+	// 5. update question tags for source tag
 	err = ts.tagCommonService.MigrateTagQuestions(ctx, sourceTag.ID, targetTagInfo.ID)
 	if err != nil {
 		return err
 	}
-	err = ts.tagCommonService.RefreshTagQuestionCount(ctx, []string{targetTagInfo.ID, sourceTag.ID})
+
+	// 6. migrate followers and questions for source tag's synonyms
+	for _, synonym := range sourceTagSynonyms {
+		err = ts.followCommon.MigrateFollowers(ctx, synonym.ID, targetTagInfo.ID, "follow")
+		if err != nil {
+			return err
+		}
+		err = ts.tagCommonService.MigrateTagQuestions(ctx, synonym.ID, targetTagInfo.ID)
+		if err != nil {
+			return err
+		}
+	}
+
+	// 7. refresh question counts for target, source, and all synonyms
+	refreshTagIDs := []string{targetTagInfo.ID, sourceTag.ID}
+	for _, synonym := range sourceTagSynonyms {
+		refreshTagIDs = append(refreshTagIDs, synonym.ID)
+	}
+	err = ts.tagCommonService.RefreshTagQuestionCount(ctx, refreshTagIDs)
 	if err != nil {
 		return err
 	}
@@ -494,14 +538,50 @@ func (ts *TagService) MergeTag(ctx context.Context, req *schema.MergeTagReq) (er
 	return nil
 }
 
-// checkTagIsFollow get tag list page
+// checkTagIsFollow checks whether the user follows the tag or any of its synonyms
 func (ts *TagService) checkTagIsFollow(ctx context.Context, userID, tagID string) bool {
 	if len(userID) == 0 {
 		return false
 	}
+	// check the tag itself
 	followed, err := ts.followCommon.IsFollowed(ctx, userID, tagID)
 	if err != nil {
 		log.Error(err)
 	}
-	return followed
+	if followed {
+		return true
+	}
+
+	// check if user follows the main tag (when checking a synonym)
+	tagInfo, exist, err := ts.tagCommonService.GetTagByID(ctx, tagID)
+	if err != nil || !exist {
+		return followed
+	}
+	if tagInfo.MainTagID > 0 {
+		mainTagID := converter.IntToString(tagInfo.MainTagID)
+		followed, err = ts.followCommon.IsFollowed(ctx, userID, mainTagID)
+		if err != nil {
+			log.Error(err)
+		}
+		if followed {
+			return true
+		}
+	}
+
+	// check if user follows any synonym (when checking a main tag)
+	synonymIDs, err := ts.tagRepo.GetIDsByMainTagId(ctx, tagID)
+	if err != nil {
+		log.Error(err)
+	}
+	for _, synID := range synonymIDs {
+		followed, err = ts.followCommon.IsFollowed(ctx, userID, synID)
+		if err != nil {
+			log.Error(err)
+		}
+		if followed {
+			return true
+		}
+	}
+
+	return false
 }

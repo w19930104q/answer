@@ -21,6 +21,7 @@ package follow
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/apache/answer/internal/entity"
 	"github.com/apache/answer/internal/schema"
@@ -53,15 +54,33 @@ func NewFollowService(
 
 // Follow or cancel follow object
 func (fs *FollowService) Follow(ctx context.Context, dto *schema.FollowDTO) (resp schema.FollowResp, err error) {
+	objectID := dto.ObjectID
+
+	// For tags, resolve synonyms to their main tag so that follow/unfollow
+	// always operates on the canonical tag identity.
+	tagInfo, tagExist, tagErr := fs.tagRepo.GetTagByID(ctx, objectID, false)
+	if tagErr == nil && tagExist && tagInfo.MainTagID > 0 {
+		mainTagID := strconv.FormatInt(tagInfo.MainTagID, 10)
+		mainTag, mainExist, mainErr := fs.tagRepo.GetTagByID(ctx, mainTagID, false)
+		if mainErr == nil && mainExist {
+			if dto.IsCancel {
+				// When cancelling on a synonym, cancel both the synonym
+				// follow and the main tag follow to fully clean up.
+				_ = fs.followRepo.FollowCancel(ctx, objectID, dto.UserID)
+			}
+			objectID = mainTag.ID
+		}
+	}
+
 	if dto.IsCancel {
-		err = fs.followRepo.FollowCancel(ctx, dto.ObjectID, dto.UserID)
+		err = fs.followRepo.FollowCancel(ctx, objectID, dto.UserID)
 	} else {
-		err = fs.followRepo.Follow(ctx, dto.ObjectID, dto.UserID)
+		err = fs.followRepo.Follow(ctx, objectID, dto.UserID)
 	}
 	if err != nil {
 		return resp, err
 	}
-	follows, err := fs.followCommonRepo.GetFollowAmount(ctx, dto.ObjectID)
+	follows, err := fs.followCommonRepo.GetFollowAmount(ctx, objectID)
 	if err != nil {
 		return resp, err
 	}
@@ -81,19 +100,30 @@ func (fs *FollowService) UpdateFollowTags(ctx context.Context, req *schema.Updat
 	if err != nil {
 		return err
 	}
-	oldTagMapping := make(map[string]bool)
+
+	// Resolve followed tags to their effective (main) tag slug names.
+	// If a user follows a synonym, treat it as following the main tag.
+	oldEffectiveSlugSet := make(map[string]bool)
 	for _, tag := range oldFollowTagList {
-		oldTagMapping[tag.SlugName] = true
+		effectiveSlug := tag.SlugName
+		if tag.MainTagID > 0 && tag.MainTagSlugName != "" {
+			effectiveSlug = tag.MainTagSlugName
+		}
+		oldEffectiveSlugSet[effectiveSlug] = true
 	}
 
-	newTagMapping := make(map[string]bool)
-	for _, tag := range req.SlugNameList {
-		newTagMapping[tag] = true
+	newTagSlugSet := make(map[string]bool)
+	for _, slug := range req.SlugNameList {
+		newTagSlugSet[slug] = true
 	}
 
-	// cancel follow
+	// Cancel old follows whose effective slug is not in the new list
 	for _, tag := range oldFollowTagList {
-		if !newTagMapping[tag.SlugName] {
+		effectiveSlug := tag.SlugName
+		if tag.MainTagID > 0 && tag.MainTagSlugName != "" {
+			effectiveSlug = tag.MainTagSlugName
+		}
+		if !newTagSlugSet[effectiveSlug] {
 			err := fs.followRepo.FollowCancel(ctx, tag.ID, req.UserID)
 			if err != nil {
 				return err
@@ -101,20 +131,29 @@ func (fs *FollowService) UpdateFollowTags(ctx context.Context, req *schema.Updat
 		}
 	}
 
-	// new follow
+	// Add new follows, resolving synonyms to the main tag
 	for _, tagSlugName := range req.SlugNameList {
-		if !oldTagMapping[tagSlugName] {
-			tagInfo, exist, err := fs.tagRepo.GetTagBySlugName(ctx, tagSlugName)
-			if err != nil {
-				return err
+		if oldEffectiveSlugSet[tagSlugName] {
+			continue
+		}
+		tagInfo, exist, err := fs.tagRepo.GetTagBySlugName(ctx, tagSlugName)
+		if err != nil {
+			return err
+		}
+		if !exist {
+			continue
+		}
+		// If the tag is a synonym, follow the main tag instead
+		followTagID := tagInfo.ID
+		if tagInfo.MainTagID > 0 && tagInfo.MainTagSlugName != "" {
+			mainTagInfo, mainTagExist, mainTagErr := fs.tagRepo.GetTagBySlugName(ctx, tagInfo.MainTagSlugName)
+			if mainTagErr == nil && mainTagExist {
+				followTagID = mainTagInfo.ID
 			}
-			if !exist {
-				continue
-			}
-			err = fs.followRepo.Follow(ctx, tagInfo.ID, req.UserID)
-			if err != nil {
-				return err
-			}
+		}
+		err = fs.followRepo.Follow(ctx, followTagID, req.UserID)
+		if err != nil {
+			return err
 		}
 	}
 
