@@ -66,6 +66,19 @@ func (rr *revisionRepo) AddRevision(ctx context.Context, revision *entity.Revisi
 	}
 	_, err = rr.data.DB.Transaction(func(session *xorm.Session) (any, error) {
 		session = session.Context(ctx)
+		if revision.Status == entity.RevisionUnreviewedStatus {
+			count, err := session.Where("object_id = ?", revision.ObjectID).
+				And("status = ?", entity.RevisionUnreviewedStatus).
+				Count(&entity.Revision{})
+			if err != nil {
+				_ = session.Rollback()
+				return nil, errors.InternalServer(reason.DatabaseError).WithError(err).WithStack()
+			}
+			if count > 0 {
+				_ = session.Rollback()
+				return nil, errors.BadRequest(reason.RevisionReviewUnderway)
+			}
+		}
 		_, err = session.Insert(revision)
 		if err != nil {
 			_ = session.Rollback()

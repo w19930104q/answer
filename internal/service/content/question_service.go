@@ -415,7 +415,7 @@ func (qs *QuestionService) AddQuestion(ctx context.Context, req *schema.Question
 	_ = qs.questionRepo.UpdateSearch(ctx, question.ID)
 
 	revisionDTO := &schema.AddRevisionDTO{
-		UserID:   question.UserID,
+		UserID:   req.UserID,
 		ObjectID: question.ID,
 		Title:    question.Title,
 	}
@@ -1024,7 +1024,7 @@ func (qs *QuestionService) UpdateQuestion(ctx context.Context, req *schema.Quest
 	// Administrators and themselves do not need to be audited
 
 	revisionDTO := &schema.AddRevisionDTO{
-		UserID:   question.UserID,
+		UserID:   req.UserID,
 		ObjectID: question.ID,
 		Title:    question.Title,
 		Log:      req.EditSummary,

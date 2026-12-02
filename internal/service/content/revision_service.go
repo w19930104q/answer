@@ -123,6 +123,28 @@ func (rs *RevisionService) RevisionAudit(ctx context.Context, req *schema.Revisi
 			return err
 		}
 		err = rs.revisionRepo.UpdateStatus(ctx, req.ID, entity.RevisionReviewRejectStatus, req.UserID)
+		if err != nil {
+			return err
+		}
+
+		// record the rejection in timeline
+		var activityTypeKey constant.ActivityTypeKey
+		switch objectType {
+		case constant.QuestionObjectType:
+			activityTypeKey = constant.ActQuestionEdited
+		case constant.AnswerObjectType:
+			activityTypeKey = constant.ActAnswerEdited
+		case constant.TagObjectType:
+			activityTypeKey = constant.ActTagEdited
+		}
+		rs.activityQueueService.Send(ctx, &schema.ActivityMsg{
+			UserID:           revisioninfo.UserID,
+			TriggerUserID:    converter.StringToInt64(req.UserID),
+			ObjectID:         revisioninfo.ObjectID,
+			OriginalObjectID: revisioninfo.ObjectID,
+			ActivityTypeKey:  activityTypeKey,
+			RevisionID:       revisioninfo.ID,
+		})
 		return
 	}
 	if req.Operation == schema.RevisionAuditApprove {
@@ -148,6 +170,25 @@ func (rs *RevisionService) RevisionAudit(ctx context.Context, req *schema.Revisi
 		if err != nil {
 			return err
 		}
+
+		// record the edit activity in timeline, linked to this revision
+		var activityTypeKey constant.ActivityTypeKey
+		switch objectType {
+		case constant.QuestionObjectType:
+			activityTypeKey = constant.ActQuestionEdited
+		case constant.AnswerObjectType:
+			activityTypeKey = constant.ActAnswerEdited
+		case constant.TagObjectType:
+			activityTypeKey = constant.ActTagEdited
+		}
+		rs.activityQueueService.Send(ctx, &schema.ActivityMsg{
+			UserID:           revisioninfo.UserID,
+			ObjectID:         revisioninfo.ObjectID,
+			OriginalObjectID: revisioninfo.ObjectID,
+			ActivityTypeKey:  activityTypeKey,
+			RevisionID:       revisioninfo.ID,
+		})
+
 		err = rs.reviewActivity.Review(ctx, &schema.PassReviewActivity{
 			UserID:           revisioninfo.UserID,
 			TriggerUserID:    req.UserID,
@@ -233,13 +274,6 @@ func (rs *RevisionService) revisionAuditQuestion(ctx context.Context, revisionit
 		if saveerr != nil {
 			return saveerr
 		}
-		rs.activityQueueService.Send(ctx, &schema.ActivityMsg{
-			UserID:           revisionitem.UserID,
-			ObjectID:         revisionitem.ObjectID,
-			ActivityTypeKey:  constant.ActQuestionEdited,
-			RevisionID:       revisionitem.ID,
-			OriginalObjectID: revisionitem.ObjectID,
-		})
 	}
 	return nil
 }
@@ -288,14 +322,6 @@ func (rs *RevisionService) revisionAuditAnswer(ctx context.Context, revisionitem
 		msg.ObjectType = constant.AnswerObjectType
 		msg.NotificationAction = constant.NotificationUpdateAnswer
 		rs.notificationQueueService.Send(ctx, msg)
-
-		rs.activityQueueService.Send(ctx, &schema.ActivityMsg{
-			UserID:           revisionitem.UserID,
-			ObjectID:         insertData.ID,
-			OriginalObjectID: insertData.ID,
-			ActivityTypeKey:  constant.ActAnswerEdited,
-			RevisionID:       revisionitem.ID,
-		})
 	}
 	return nil
 }
@@ -334,14 +360,6 @@ func (rs *RevisionService) revisionAuditTag(ctx context.Context, revisionitem *s
 				return err
 			}
 		}
-
-		rs.activityQueueService.Send(ctx, &schema.ActivityMsg{
-			UserID:           revisionitem.UserID,
-			ObjectID:         taginfo.TagID,
-			OriginalObjectID: taginfo.TagID,
-			ActivityTypeKey:  constant.ActTagEdited,
-			RevisionID:       revisionitem.ID,
-		})
 	}
 	return nil
 }
